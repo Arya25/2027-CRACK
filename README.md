@@ -9,7 +9,7 @@ node server.js          # needs Node 18+
 # open http://localhost:3000
 ```
 
-## Daily loop (≈ 1.5–2 hrs)
+## Daily loop
 1. **Today tab** – clear due reviews (blank editor first, then rate honestly).
 2. Learn 1–2 new problems; **log each with trigger / invariant / gotcha**.
 3. Once a week: a 15-min system design blank-page drill.

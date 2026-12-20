@@ -7,39 +7,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 const addDays = (d, n) => { const t = new Date(d + 'T00:00:00'); t.setDate(t.getDate() + n); return t.toISOString().slice(0, 10); };
 const daysBetween = (a, b) => Math.round((new Date(b) - new Date(a)) / 864e5);
 
-const SEED = {
-  problems: [],
-  drills: [],
-  patterns: [
-    ['Two Pointers', 'Sorted array / pair or triplet sums / palindrome / in-place partition', 'Moving a pointer from the correct side can only improve (or never skip) the answer.'],
-    ['Sliding Window', 'Contiguous subarray/substring + "longest/shortest/at most K"', 'Window is valid or invalid monotonically: expand right, shrink left while invalid.'],
-    ['Binary Search (incl. on answer)', 'Sorted input, or "minimum X such that feasible(X)"', 'Predicate is monotonic: F F F T T T. Find the boundary.'],
-    ['Stack / Monotonic Stack', 'Next greater/smaller element, matching brackets, histogram', 'Stack keeps candidates in sorted order; pop when the new element resolves them.'],
-    ['Hash Map / Prefix Sum', 'Subarray sum equals K, counting pairs, anagram groups', 'prefix[j]-prefix[i]=K → store seen prefixes in a map.'],
-    ['Linked List (fast/slow, reverse)', 'Cycle, middle, kth from end, reorder', 'Fast/slow gap encodes position; reversing is just 3 pointers.'],
-    ['Trees: DFS / BFS', 'Depth, paths, LCA, level order, serialize', 'Define what each subtree returns; combine at the node. BFS for levels.'],
-    ['Heap / Top-K', 'Kth largest, merge K lists, streaming median, scheduling', 'Heap of size K keeps the K best; two heaps split a median.'],
-    ['Backtracking', 'All combinations/permutations/subsets, constraint search', 'Choose → explore → un-choose; prune early.'],
-    ['Graphs: BFS/DFS/Topo/Union-Find', 'Islands, shortest path (unweighted), prerequisites, connectivity', 'Visited set prevents cycles; topo sort = indegree queue; DSU for dynamic connectivity.'],
-    ['Intervals', 'Merge, insert, meeting rooms, overlap counts', 'Sort by start; compare with last end. Sweep line for counts.'],
-    ['Dynamic Programming', 'Count ways / min-max / optimal choice with overlapping subproblems', 'State = what you must know to decide the rest. Write recurrence, then base case, then order.'],
-    ['Greedy', 'Local choice provably safe (jump game, intervals, gas station)', 'Exchange argument: the local best never hurts the global result.'],
-    ['Tries', 'Prefix search, autocomplete, word dictionary', 'Share prefixes; each node = a char choice.'],
-    ['Bit Manipulation', 'Single number, counting bits, subsets via mask', 'XOR cancels pairs; n&(n-1) clears lowest set bit.']
-  ].map(([name, trigger, invariant]) => ({ id: uid(), name, trigger, invariant, template: '', gotchas: '' })),
-  design: [
-    ['Caching', 'High read load / slow DB', 'Cache-aside, TTL, write-through; read replicas', 'Invalidation, stampede, stale reads'],
-    ['Message Queue / Async', 'Write spikes, slow downstream work', 'Queue + workers, backpressure, DLQ', 'Ordering, at-least-once → idempotency'],
-    ['Sharding / Partitioning', 'Single DB capacity limit', 'Hash/range shard keys, consistent hashing', 'Hot keys, resharding, cross-shard queries'],
-    ['Replication', 'Availability + read scale', 'Leader/follower, quorum', 'Replication lag, failover, consistency'],
-    ['Rate Limiting', 'Abuse / fairness / protect backend', 'Token bucket, sliding window, per-key counters in Redis', 'Distributed counters, burst policy'],
-    ['Idempotency & Retries', 'Duplicate requests, flaky networks', 'Idempotency keys, exponential backoff + jitter', 'Retry storms, exactly-once illusions'],
-    ['Load Balancing', 'Horizontal scale / HA', 'L4 vs L7, round robin, least conn, health checks', 'Sticky sessions, thundering herd'],
-    ['CDN / Blob Storage', 'Static/large media delivery', 'Object store + CDN, signed URLs', 'Cache invalidation, cost'],
-    ['Search / Indexing', 'Full-text or complex queries', 'Inverted index (Elasticsearch), async indexing', 'Index lag, reindexing'],
-    ['Consistency Choices (CAP)', 'Partition tolerance trade-offs', 'Strong vs eventual; CRDTs, sagas for workflows', 'Explaining the trade-off per use case']
-  ].map(([name, bottleneck, solution, tradeoffs]) => ({ id: uid(), name, bottleneck, solution, tradeoffs, confidence: 1 }))
-};
+const SEED = { problems: [], drills: [], patterns: [], design: [], journal: [] };
 
 let state = null;
 let remote = true;
@@ -51,7 +19,7 @@ async function load() {
     state = await r.json();
   } catch { remote = false; state = JSON.parse(localStorage.getItem('prep') || 'null'); }
   if (!state) { state = SEED; await save(); }
-  state.drills ||= [];
+  state.drills ||= []; state.journal ||= [];
 }
 let saveTimer;
 function save() {
@@ -68,6 +36,12 @@ function save() {
   });
 }
 
+// ---------- Journal ----------
+function log(type, text, extra = {}) {
+  state.journal.push({ id: uid(), ts: new Date().toISOString(), date: today(), type, text, ...extra });
+}
+const ICON = { problem: '🧩', review: '🔁', drill: '🏗️', pattern: '📌', design: '🧱', study: '📖', practice: '⌨️', note: '📝', other: '✨' };
+
 // ---------- Spaced repetition ----------
 function review(p, result) {
   if (result === 'fail') p.stage = 0;
@@ -75,20 +49,50 @@ function review(p, result) {
   // 'hard' keeps stage
   p.due = addDays(today(), INTERVALS[p.stage]);
   p.history.push({ date: today(), result });
+  log('review', `Reviewed “${p.title}” — ${{ fail: 'failed', hard: 'hard/slow', good: 'clean' }[result]} (next in ${INTERVALS[p.stage]}d)`);
   save(); render();
 }
 const dueList = () => state.problems.filter(p => p.due <= today()).sort((a, b) => a.due.localeCompare(b.due));
 
 // ---------- Views ----------
-let tab = 'today';
+let tab = 'journal';
 const view = $('#view');
 $('#tabs').onclick = e => {
   if (e.target.dataset.tab) { tab = e.target.dataset.tab; document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('active', b === e.target)); render(); }
 };
-function render() { ({ today: vToday, problems: vProblems, patterns: vPatterns, design: vDesign, share: vShare })[tab](); }
+function render() { ({ journal: vJournal, today: vToday, problems: vProblems, patterns: vPatterns, design: vDesign, share: vShare })[tab](); }
 
 function patternOptions(sel) {
   return state.patterns.map(p => `<option ${p.name === sel ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+}
+
+function vJournal() {
+  const asc = localStorage.getItem('jorder') === 'asc';
+  const days = {};
+  state.journal.forEach(j => (days[j.date] ||= []).push(j));
+  const keys = Object.keys(days).sort(); if (!asc) keys.reverse();
+  view.innerHTML = `
+    <h2>What did I work on?</h2>
+    <form id="jf" class="card">
+      <div class="row"><select name="type"><option value="study">📖 Studied</option><option value="practice">⌨️ Practiced</option><option value="design">🧱 System design</option><option value="note">📝 Note / reflection</option><option value="other">✨ Other</option></select>
+      <input class="grow" name="text" placeholder="e.g. Watched NeetCode sliding window videos; got stuck on window shrink condition" required>
+      <input name="mins" type="number" min="0" placeholder="min" style="width:70px"><button class="b">Add</button></div>
+      <div class="mut" style="margin-top:6px">Solved a problem? Log it in the <b>Problems</b> tab — it lands here automatically and gets scheduled for review.</div>
+    </form>
+    <div class="row"><h2 style="margin-right:auto">Journal (${state.journal.length})</h2>
+      <button class="b ghost" id="ord">${asc ? 'Oldest first ↑' : 'Newest first ↓'}</button></div>
+    ${keys.length ? keys.map(k => {
+      const items = days[k].slice().sort((a, b) => a.ts.localeCompare(b.ts));
+      const mins = items.reduce((n, j) => n + (+j.mins || 0), 0);
+      return `<div class="card"><div class="row"><b>${new Date(k + 'T00:00:00').toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</b>
+        <span class="tag">${items.length} entries</span>${mins ? `<span class="tag">${mins} min logged</span>` : ''}</div>
+        ${items.map(j => `<div style="margin-top:8px"><span class="mut">${new Date(j.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+          ${ICON[j.type] || '•'} ${j.url ? `<a style="color:var(--ac)" target="_blank" href="${esc(j.url)}">${esc(j.text)}</a>` : esc(j.text)}${j.mins ? ` <span class="tag">${esc(j.mins)} min</span>` : ''}
+          <a href="#" class="mut" data-jdel="${j.id}" style="font-size:12px">✕</a></div>`).join('')}</div>`;
+    }).join('') : '<div class="card mut">Nothing yet. Tell me what you did today and it starts here.</div>'}`;
+  $('#jf').onsubmit = e => { e.preventDefault(); const d = Object.fromEntries(new FormData(e.target)); log(d.type, d.text, d.mins ? { mins: d.mins } : {}); save(); render(); };
+  $('#ord').onclick = () => { localStorage.setItem('jorder', asc ? 'desc' : 'asc'); render(); };
+  view.querySelectorAll('[data-jdel]').forEach(a => a.onclick = e => { e.preventDefault(); state.journal = state.journal.filter(j => j.id !== a.dataset.jdel); save(); render(); });
 }
 
 function vToday() {
@@ -115,6 +119,7 @@ function vToday() {
     <div id="drill"></div><button class="b ghost" id="newDrill">Pick a random pattern</button>`;
   view.querySelectorAll('[data-r]').forEach(b => b.onclick = () => review(state.problems.find(p => p.id === b.dataset.id), b.dataset.r));
   $('#newDrill').onclick = () => {
+    if (!state.patterns.length) { $('#drill').innerHTML = '<div class="card mut">No patterns yet.</div>'; return; }
     const p = state.patterns[Math.floor(Math.random() * state.patterns.length)];
     $('#drill').innerHTML = `<div class="card"><p>Without looking: what <b>trigger words</b> signal <b>${esc(p.name)}</b>, and what's the core invariant?</p>
       <p class="hidden" onclick="this.classList.remove('hidden')"><b>Trigger:</b> ${esc(p.trigger)}<br><b>Invariant:</b> ${esc(p.invariant)}</p></div>`;
@@ -128,7 +133,7 @@ function vProblems() {
       <div class="row">
         <input class="grow" name="title" placeholder="Title (e.g. Longest Substring Without Repeating)" required>
         <input class="grow" name="url" placeholder="URL (optional)">
-        <select name="pattern">${patternOptions()}</select>
+        <input name="pattern" list="pl" placeholder="Pattern (e.g. Sliding Window)" required><datalist id="pl">${state.patterns.map(p => `<option value="${esc(p.name)}">`).join('')}</datalist>
         <select name="difficulty"><option>Easy</option><option selected>Medium</option><option>Hard</option></select>
       </div>
       <label>Trigger — what in the prompt signaled the pattern?</label><textarea name="trigger"></textarea>
@@ -147,6 +152,12 @@ function vProblems() {
     e.preventDefault();
     const d = Object.fromEntries(new FormData(e.target));
     const stage = d.clean ? 1 : 0;
+    d.pattern = d.pattern.trim();
+    if (!state.patterns.some(x => x.name.toLowerCase() === d.pattern.toLowerCase())) {
+      state.patterns.push({ id: uid(), name: d.pattern, trigger: d.trigger, invariant: d.invariant, template: '', gotchas: d.gotcha });
+      log('pattern', `Started pattern “${d.pattern}” in my cheat sheet`);
+    } else d.pattern = state.patterns.find(x => x.name.toLowerCase() === d.pattern.toLowerCase()).name;
+    log('problem', `${d.clean ? 'Solved cleanly' : 'Worked on'} “${d.title}” (${d.difficulty}, ${d.pattern})` + (d.trigger ? ` — trigger: ${d.trigger}` : ''), { url: d.url });
     state.problems.push({ id: uid(), title: d.title, url: d.url, pattern: d.pattern, difficulty: d.difficulty, trigger: d.trigger, invariant: d.invariant, gotcha: d.gotcha, added: today(), stage, due: addDays(today(), INTERVALS[stage]), history: [{ date: today(), result: d.clean ? 'good' : 'fail' }] });
     save(); render();
   };
@@ -156,6 +167,7 @@ function vProblems() {
 function vPatterns() {
   view.innerHTML = `<h2>Pattern → Trigger cheat sheet</h2>
     <p class="mut">Edit freely; it autosaves. Add your own code template once you've truly understood it.</p>
+    ${state.patterns.length ? '' : '<div class="card mut">Empty for now — patterns appear here as you log problems, or add one below.</div>'}
     ${state.patterns.map(p => {
       const n = state.problems.filter(x => x.pattern === p.name).length;
       return `<div class="card"><details><summary>${esc(p.name)} <span class="tag">${n} problems</span></summary>
@@ -167,12 +179,13 @@ function vPatterns() {
     }).join('')}
     <div class="row"><input id="np" placeholder="New pattern name"><button class="b" id="addP">Add pattern</button></div>`;
   bindFields(state.patterns);
-  $('#addP').onclick = () => { const v = $('#np').value.trim(); if (v) { state.patterns.push({ id: uid(), name: v, trigger: '', invariant: '', template: '', gotchas: '' }); save(); render(); } };
+  $('#addP').onclick = () => { const v = $('#np').value.trim(); if (v) { state.patterns.push({ id: uid(), name: v, trigger: '', invariant: '', template: '', gotchas: '' }); log('pattern', `Started pattern “${v}”`); save(); render(); } };
 }
 
 function vDesign() {
   view.innerHTML = `<h2>System design building blocks</h2>
     <p class="mut">Learn: bottleneck → primitive → trade-off. Rate your confidence (1–5) and drill the lowest.</p>
+    ${state.design.length ? '' : '<div class="card mut">Empty for now — add building blocks as you learn them.</div>'}
     ${state.design.map(d => `<div class="card"><details><summary>${esc(d.name)} <span class="tag">confidence ${d.confidence}/5</span></summary>
       <label>Bottleneck that triggers it</label><textarea data-f="bottleneck" data-id="${d.id}">${esc(d.bottleneck)}</textarea>
       <label>Solution / mechanisms</label><textarea data-f="solution" data-id="${d.id}">${esc(d.solution)}</textarea>
@@ -188,8 +201,8 @@ function vDesign() {
     ${state.drills.slice().reverse().map(d => `<div class="card"><b>${esc(d.system)}</b> <span class="tag">${esc(d.score)}/5</span> <span class="mut">${esc(d.date)}</span><div class="mut">${esc(d.notes)}</div></div>`).join('')}`;
   bindFields(state.design);
   view.querySelectorAll('[data-conf]').forEach(s => s.onchange = () => { state.design.find(d => d.id === s.dataset.conf).confidence = +s.value; save(); render(); });
-  $('#addD').onclick = () => { const v = $('#nd').value.trim(); if (v) { state.design.push({ id: uid(), name: v, bottleneck: '', solution: '', tradeoffs: '', confidence: 1 }); save(); render(); } };
-  $('#df').onsubmit = e => { e.preventDefault(); const d = Object.fromEntries(new FormData(e.target)); state.drills.push({ ...d, date: today() }); save(); render(); };
+  $('#addD').onclick = () => { const v = $('#nd').value.trim(); if (v) { state.design.push({ id: uid(), name: v, bottleneck: '', solution: '', tradeoffs: '', confidence: 1 }); log('design', `Started system design block “${v}”`); save(); render(); } };
+  $('#df').onsubmit = e => { e.preventDefault(); const d = Object.fromEntries(new FormData(e.target)); state.drills.push({ ...d, date: today() }); log('drill', `System design drill: ${d.system} (${d.score}/5)` + (d.notes ? ` — ${d.notes}` : '')); save(); render(); };
 }
 
 function bindFields(list) {
@@ -209,6 +222,7 @@ function summary() {
     '', '## Lowest-confidence design blocks',
     ...state.design.slice().sort((a, b) => a.confidence - b.confidence).slice(0, 5).map(d => `- ${d.name} (${d.confidence}/5)`),
     '', '## Recent drills', ...state.drills.slice(-5).map(d => `- ${d.date} ${d.system} ${d.score}/5: ${d.notes}`),
+    '', '## Recent journal', ...state.journal.slice(-10).map(j => `- ${j.date} ${j.text}`),
     '', '## Prompt for the AI interviewer',
     'Read data/prep.json. Act as an FDE interviewer. Pick 3 patterns or design blocks where I am weakest or overdue, ask me one question at a time, wait for my answer, then grade my communication, correctness and trade-offs. Finish with what to review next.'
   ];
